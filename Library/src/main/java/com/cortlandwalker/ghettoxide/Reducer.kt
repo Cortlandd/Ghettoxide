@@ -7,12 +7,20 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+internal interface ReducerViewAttachment : AutoCloseable {
+    val active: StateFlow<Boolean>
+}
 
 /**
  * Core Reducer abstraction:
@@ -103,6 +111,29 @@ abstract class Reducer<S : Any, A : Any, E : Any> {
      * May be null before the view is created or after it is destroyed.
      */
     private var viewOwner: LifecycleOwner? = null
+    private var viewAttachment: ViewAttachment? = null
+
+    private inner class ViewAttachment(val owner: LifecycleOwner) : ReducerViewAttachment {
+        private val isActive = MutableStateFlow(true)
+        override val active: StateFlow<Boolean> = isActive.asStateFlow()
+        private val ownerScope = owner.lifecycleScope
+        private val collectorJob = SupervisorJob(ownerScope.coroutineContext[Job])
+        val collectorScope = CoroutineScope(ownerScope.coroutineContext + collectorJob)
+
+        fun invalidate() {
+            isActive.value = false
+            collectorJob.cancel()
+        }
+
+        override fun close() {
+            if (viewAttachment !== this) return
+            viewAttachment = null
+            viewOwner = null
+            perViewCollectors.clear()
+            invalidate()
+            onViewDetached()
+        }
+    }
 
     /**
      * Tracks collector keys created for the current view instance to avoid duplicate subscriptions.
@@ -154,16 +185,25 @@ abstract class Reducer<S : Any, A : Any, E : Any> {
      * Attach the current **view** lifecycle owner so reducer can create per-view collectors.
      * Called from [ReducerFragment.onViewCreated].
      */
-    internal fun attachView(owner: LifecycleOwner) {
+    internal fun attachView(owner: LifecycleOwner): ReducerViewAttachment {
+        viewAttachment?.let { current ->
+            if (current.owner === owner && current.active.value) return current
+        }
+
+        val previous = viewAttachment
+        val attachment = ViewAttachment(owner)
+        viewAttachment = attachment
         viewOwner = owner
         perViewCollectors.clear()
+        previous?.invalidate()
 
         // Flush collectors that were queued before the view existed.
-        if (pending.isNotEmpty()) {
+        if (viewAttachment === attachment && pending.isNotEmpty()) {
             val toRun = pending.values.toList()
             pending.clear()
             toRun.forEach { it.action(owner) }
         }
+        return attachment
     }
 
     /**
@@ -171,9 +211,7 @@ abstract class Reducer<S : Any, A : Any, E : Any> {
      * Called when the Fragment/Compose tree owning the reducer view is disposed.
      */
     internal fun detachView() {
-        viewOwner = null
-        perViewCollectors.clear()
-        onViewDetached()
+        viewAttachment?.close()
     }
 
     // ---------- State & Effects API ----------
@@ -289,9 +327,12 @@ abstract class Reducer<S : Any, A : Any, E : Any> {
      * Base cleanup runs even when a reducer overrides [onCleared] without calling `super`.
      */
     internal fun clear() {
+        val attachment = viewAttachment
+        viewAttachment = null
         viewOwner = null
         perViewCollectors.clear()
         pending.clear()
+        attachment?.invalidate()
         try {
             onCleared()
         } finally {
@@ -396,8 +437,10 @@ abstract class Reducer<S : Any, A : Any, E : Any> {
         onError: suspend (Throwable) -> Unit = {}
     ) {
         val runWithOwner: (LifecycleOwner) -> Unit = { owner ->
-            if (perViewCollectors.add(key)) {
-                owner.lifecycleScope.launch {
+            val attachment = viewAttachment
+            if (attachment != null && attachment.owner === owner && attachment.active.value &&
+                perViewCollectors.add(key)) {
+                attachment.collectorScope.launch {
                     owner.lifecycle.repeatOnLifecycle(minActiveState) {
                         flow
                             .catch { onError(it) }

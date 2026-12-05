@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0
+
+- Add declarative primary graph scopes and registered secondary graph stores.
+- Wait for the actual navigation owner before binding, rendering, or installing view collectors.
+- Preserve untouched screen snapshots while unbound and cache original handles for late saves.
+- Gate graph presentation effects by entry identity and use view-attachment leases during handoff.
+- Keep graph-owned work through saved-stack restoration and isolate new visits to the same graph.
+
 ## 1.3.1
 
 - Allow graph-scoped Fragment stores to defer initialization until their owner is available.

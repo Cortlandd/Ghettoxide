@@ -1,7 +1,9 @@
 package com.cortlandwalker.ghettoxide
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * A Composable that simplifies connecting a [ReducerFragment] to a Composable screen.
@@ -25,6 +27,8 @@ fun <S : Any, A : Any, E : Any, R : Reducer<S, A, E>> ReducerFragment<S, A, E, R
     minActiveState: Lifecycle.State = Lifecycle.State.STARTED,
     content: @Composable (state: S, reducer: R) -> Unit
 ) {
+    val ready by storesReady.collectAsStateWithLifecycle()
+    if (!ready) return
     val stateValue = state.collectStateWhen(collectWhen, minActiveState).value
     content(stateValue, reducer)
 }

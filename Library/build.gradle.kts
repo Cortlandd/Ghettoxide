@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "com.github.Cortlandd"
-version = providers.environmentVariable("VERSION").orElse("1.3.1").get()
+version = providers.environmentVariable("VERSION").orElse("1.4.0").get()
 
 android {
     namespace = "com.cortlandwalker.ghettoxide"
@@ -89,6 +89,7 @@ dependencies {
     api(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     api(libs.androidx.fragment.ktx)
+    api(libs.androidx.navigation.fragment.ktx)
 
     // Coroutines
     api(libs.kotlinx.coroutines.android)

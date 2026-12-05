@@ -34,6 +34,56 @@ Action processing is serialized behind a mutex, so reducer logic stays ordered a
 
 These helpers all use lifecycle-aware collection patterns so screens do not quietly accumulate collectors.
 
+## Navigation graph ownership
+
+`ReducerFragment` owns the timing of registered graph stores. Declare the primary owner once:
+
+```kotlin
+override val storeScope = StoreScope.NavigationGraph(R.id.flow_graph)
+```
+
+Register a secondary store as a Fragment property. Give stores of the same class in the same
+graph distinct keys:
+
+```kotlin
+private val child by graphStore<ChildStore>(R.id.flow_graph, key = "child") { owner ->
+    StoreViewModel.factory(ChildState(), childReducer)
+}
+```
+
+The factory receives the actual entry, arguments, saved-state handle, default factory and creation
+extras together. Unbound stores resolve only for their own current destination and current
+ancestor presentations. A matching graph resource ID belonging to another visit cannot bind an
+old screen. Owners must reach CREATED with restored saved state before factories run. Missing
+owners wait; invalid scope declarations and factory failures remain programming errors.
+
+Move view wiring that needs those stores to `onStoreViewCreated(view, savedInstanceState)`.
+It runs once per view after the registered stores bind, before `ReducerContent` renders. The
+framework owns the primary effect collector; secondary workflows still have one explicit
+feature-owned effect collector. Their permission, session and result-acknowledgement policy
+remains in the feature.
+
+Register explicit bounded screen serialization with `savedStoreState(key) { bundleOf(...) }`.
+Its delegate exposes the restored Bundle for initial state. When stores are unavailable, saving
+preserves that untouched Bundle and does not invoke the serializer or resolve a store. No state
+is serialized by default, so credentials remain excluded unless an application explicitly
+chooses otherwise. Primary graph snapshots use `onSaveGraphStoreState(state, handle)`; secondary
+bindings accept `saveState = { store, handle -> ... }`. These callbacks use cached bound stores
+and handles, including after the originating entry leaves the active back stack.
+
+Saving/restoring a graph keeps its ViewModels and running jobs. Permanently removing its owner
+clears them through `ViewModel.onCleared`. Shared primary presentations use attachment leases:
+the incoming view takes ownership, old view-local jobs are cancelled, and stale disposal cannot
+detach the new view. Primary navigation-graph scopes add current-entry presentation gates to
+the existing effect/lifecycle gates. Registering a secondary graph store does not change a
+Fragment-owned or custom primary store's effect policy.
+
+The owner/factory/extras pairing follows [AndroidX graph delegates](https://github.com/androidx/androidx/blob/androidx-main/navigation/navigation-fragment/src/main/java/androidx/navigation/NavGraphViewModelLazy.kt).
+Opaque restoration follows [AndroidX's unconsumed-state preservation](https://github.com/androidx/androidx/blob/a4c23caec259e53f8cfdc40b79e95c6f33136bec/savedstate/savedstate/src/commonMain/kotlin/androidx/savedstate/internal/SavedStateRegistryImpl.kt).
+[Mavericks' owner and registry pairing](https://github.com/airbnb/mavericks/blob/main/mvrx/src/main/kotlin/com/airbnb/mvrx/MavericksViewModelProvider.kt)
+provides a comparable restoration-readiness pattern. This integration adds the missing-owner
+readiness contract while retaining standard Navigation graph ownership.
+
 ## Tab architecture
 
 ### Main types

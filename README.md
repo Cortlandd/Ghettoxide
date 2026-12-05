@@ -93,6 +93,24 @@ single effect collector. Defaults remain enabled at STARTED.
 These APIs do not retain tab views or add effect replay. `TabHost` still renders only the selected
 scene. See [the visibility contract](docs/tabs.md#mounted-but-hidden-tabs) before adding retention.
 
+### Navigation graph stores
+
+Declare a primary graph owner with `override val storeScope = StoreScope.NavigationGraph(graphId)`.
+Register shared secondary stores with `graphStore<Store>(graphId) { owner -> factory }`.
+`ReducerFragment` waits for the Fragment's own navigation entry and the actual graph owners,
+then binds their stores and calls `onStoreViewCreated`. `ReducerContent` waits before reading
+state or rendering. No screen-level initialization flag or graph-availability check is needed.
+
+Use `savedStoreState { bundleOf(...) }` for an explicit screen snapshot. Until its stores bind,
+the framework preserves the restored snapshot without calling the serializer. Graph snapshots
+use the primary `onSaveGraphStoreState` hook or a secondary binding's `saveState` callback.
+Cached stores and saved-state handles remain associated with the originating visit during late
+saves. A new visit to the same graph resource gets its own owner.
+
+View attachments have an ownership lease: handoff cancels outgoing view-local collectors,
+and disposing that old view cannot detach the incoming presentation. ViewModel jobs retain
+their graph lifetime. See [the graph ownership contract](DOC.md#navigation-graph-ownership).
+
 ### Logical presentation ownership
 
 `PresentationScope` binds transient UI work to a lifecycle owner and a unique presentation
@@ -219,6 +237,6 @@ dependencyResolutionManagement {
 
 ```kotlin
 dependencies {
-    implementation("com.github.Cortlandd:Ghettoxide:1.3.1")
+    implementation("com.github.Cortlandd:Ghettoxide:1.4.0")
 }
 ```
