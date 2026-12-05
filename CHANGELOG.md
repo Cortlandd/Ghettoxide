@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1
+
+- Keep completion effects with the current logical graph when an ancestor presentation is covered.
+- Preserve full ancestor checks for initial binding and UI lifecycle activation, while rejecting
+  effects from replaced destinations within the owning graph.
+
 ## 1.4.0
 
 - Add declarative primary graph scopes and registered secondary graph stores.

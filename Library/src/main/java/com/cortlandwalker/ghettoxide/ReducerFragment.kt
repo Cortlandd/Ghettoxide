@@ -92,6 +92,7 @@ abstract class ReducerFragment<S : Any, A : Any, E : Any, R : Reducer<S, A, E>> 
     private val mutableStoresReady = MutableStateFlow(false)
     internal val storesReady: StateFlow<Boolean> = mutableStoresReady.asStateFlow()
     private val presentationActive = MutableStateFlow(false)
+    private val effectOwnerActive = MutableStateFlow(false)
     private val attachmentActive = MutableStateFlow(false)
 
     private inner class StoreView(val view: View, val savedState: Bundle?, val owner: LifecycleOwner) {
@@ -252,6 +253,15 @@ abstract class ReducerFragment<S : Any, A : Any, E : Any, R : Reducer<S, A, E>> 
     private fun isCurrentPresentation(minState: Lifecycle.State): Boolean =
         !primaryUsesGraphScope || (isAdded && !isHidden && storeNavigationPresentations().all { it.isCurrent(minState) })
 
+    /** Accepted graph completions belong to its current screen even if a higher host is covered. */
+    private fun isCurrentEffectOwner(minState: Lifecycle.State): Boolean {
+        if (!primaryUsesGraphScope) return true
+        val controller = primaryOwner?.controller ?: return false
+        val presentations = storeNavigationPresentations()
+        val ownerIndex = presentations.indexOfFirst { it.controller === controller }
+        return isAdded && ownerIndex >= 0 && presentations.take(ownerIndex + 1).all { it.ownsEntry(minState) }
+    }
+
     private fun resolveGraphOwner(graphId: Int): GraphStoreOwner? {
         val presentations = navigationPresentations()
         check(presentations.isNotEmpty() || !isAdded) {
@@ -270,12 +280,13 @@ abstract class ReducerFragment<S : Any, A : Any, E : Any, R : Reducer<S, A, E>> 
         }
         watchLifecycle(entry.lifecycle)
         if (!entry.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) || !entry.savedStateRegistry.isRestored) return null
-        return GraphStoreOwner(entry)
+        return GraphStoreOwner(entry, controller)
     }
 
     private fun refreshStores() {
         if (!registrationClosed || lifecycle.currentState == Lifecycle.State.DESTROYED) return
         storeView?.let(::updateLifecycleActivity)
+        effectOwnerActive.value = isCurrentEffectOwner(Lifecycle.State.STARTED)
         if (refreshing) { refreshAgain = true; return }
         refreshing = true
         try {
@@ -293,6 +304,7 @@ abstract class ReducerFragment<S : Any, A : Any, E : Any, R : Reducer<S, A, E>> 
                     storeView?.let(::prepareStoreView)
                 }
                 presentationActive.value = isCurrentPresentation(Lifecycle.State.STARTED)
+                effectOwnerActive.value = isCurrentEffectOwner(Lifecycle.State.STARTED)
                 storeView?.let(::updateLifecycleActivity)
             } while (refreshAgain)
         } finally {
@@ -329,6 +341,7 @@ abstract class ReducerFragment<S : Any, A : Any, E : Any, R : Reducer<S, A, E>> 
             onStoreViewCreated(presentation.view, presentation.savedState)
             if (storeView !== presentation || presentation.owner.lifecycle.currentState == Lifecycle.State.DESTROYED) return
             presentationActive.value = isCurrentPresentation(Lifecycle.State.STARTED)
+            effectOwnerActive.value = isCurrentEffectOwner(Lifecycle.State.STARTED)
             bindViewCollectors(presentation)
         }
         // Compose can attach before onViewCreated. Do not render before the ready hook.
@@ -351,14 +364,14 @@ abstract class ReducerFragment<S : Any, A : Any, E : Any, R : Reducer<S, A, E>> 
         val owner = presentation.owner
         owner.lifecycleScope.launch {
             owner.repeatOnLifecycle(effectMinActiveState) {
-                combine(effectCollectionEnabled, presentationActive, attachmentActive) { enabled, current, attached ->
+                combine(effectCollectionEnabled, effectOwnerActive, attachmentActive) { enabled, current, attached ->
                     enabled && current && attached
                 }.collectLatest { active ->
                     if (active) store.effects.collect { effect ->
                         // A queued event can outlive a StateFlow gate update. Recheck actual ownership.
                         if (storeView === presentation && viewLifecycleOwnerLiveData.value === owner &&
                             effectCollectionEnabled.value && presentation.attachment?.active?.value == true &&
-                            isCurrentPresentation(Lifecycle.State.STARTED)) onEffect(effect)
+                            isCurrentEffectOwner(Lifecycle.State.STARTED)) onEffect(effect)
                     }
                 }
             }

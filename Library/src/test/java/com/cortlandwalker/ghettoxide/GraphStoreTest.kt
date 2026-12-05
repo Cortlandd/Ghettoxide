@@ -171,6 +171,38 @@ class GraphStoreTest {
         assertThat(fragment.secondaryBinding.value).isSameInstanceAs(secondary)
     }
 
+    @Test fun `a bound nested graph delivers its current completion while an outer destination is covered`() {
+        nav.navigate(Outer)
+        val outer = GraphStoreNestedParent()
+        host.childFragmentManager.beginTransaction()
+            .add(host.requireView().id, outer, nav.currentBackStackEntry!!.id).commitNow()
+        idle()
+        val inner = outer.inner
+        inner.navController.navigate(FlowGraph)
+        val fragment = add(GraphStoreProbe(), inner.navController.currentBackStackEntry!!.id, ownerHost = inner)
+        val reducer = fragment.reducer
+        nav.navigate(Home)
+        val coveringEntry = nav.currentBackStackEntry
+        host.childFragmentManager.beginTransaction().hide(outer)
+            .setMaxLifecycle(outer, Lifecycle.State.STARTED).commitNow()
+        idle()
+        assertThat(fragment.isHidden).isTrue()
+        assertThat(fragment.viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)).isTrue()
+        val lifecycleBefore = reducer.lifecycleActions.toList()
+
+        reducer.postAction("completed")
+        idle()
+        assertThat(fragment.effects).containsExactly("completed")
+        assertThat(nav.currentBackStackEntry).isSameInstanceAs(coveringEntry)
+        assertThat(reducer.lifecycleActions).isEqualTo(lifecycleBefore)
+
+        inner.navController.navigate(Second)
+        reducer.postAction("not-the-current-inner-screen")
+        idle()
+        assertThat(fragment.effects).containsExactly("completed")
+        assertThat(nav.currentBackStackEntry).isSameInstanceAs(coveringEntry)
+    }
+
     @Test fun `a factory failure propagates instead of being treated as unavailable ownership`() {
         nav.navigate(FlowGraph)
         val entryId = nav.currentBackStackEntry!!.id
@@ -215,8 +247,13 @@ class GraphStoreTest {
         assertThat(duplicate).hasMessageThat().contains("already registered")
     }
 
-    private fun add(fragment: GraphStoreProbe, tag: String, max: Lifecycle.State = Lifecycle.State.RESUMED): GraphStoreProbe {
-        host.childFragmentManager.beginTransaction().add(host.requireView().id, fragment, tag)
+    private fun add(
+        fragment: GraphStoreProbe,
+        tag: String,
+        max: Lifecycle.State = Lifecycle.State.RESUMED,
+        ownerHost: GraphStoreNavHost = host,
+    ): GraphStoreProbe {
+        ownerHost.childFragmentManager.beginTransaction().add(ownerHost.requireView().id, fragment, tag)
             .setMaxLifecycle(fragment, max).commitNow()
         idle()
         return fragment
@@ -242,6 +279,7 @@ class GraphStoreNavHost : NavHostFragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         navController.graph = navController.createGraph(startDestination = Home, id = RootGraph) {
             fragment<Fragment>(Home)
+            fragment<GraphStoreNestedParent>(Outer)
             navigation(id = FlowGraph, startDestination = PickerGraph) {
                 navigation(id = PickerGraph, startDestination = First) {
                     fragment<GraphStoreProbe>(First)
@@ -250,6 +288,17 @@ class GraphStoreNavHost : NavHostFragment() {
             }
         }
         super.onCreate(savedInstanceState)
+    }
+}
+
+class GraphStoreNestedParent : Fragment() {
+    val inner get() = childFragmentManager.findFragmentByTag("inner") as GraphStoreNavHost
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?) =
+        FrameLayout(requireContext()).apply { id = NestedContainer }
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        if (savedInstanceState == null) childFragmentManager.beginTransaction()
+            .add(NestedContainer, GraphStoreNavHost(), "inner").commitNow()
     }
 }
 
@@ -337,9 +386,11 @@ class GraphStoreReducer : Reducer<Int, String, String>() {
 }
 
 private const val Container = 54321
+private const val NestedContainer = 54322
 private const val RootGraph = 100
 private const val Home = 101
 private const val FlowGraph = 102
 private const val PickerGraph = 103
 private const val First = 104
 private const val Second = 105
+private const val Outer = 106

@@ -74,9 +74,13 @@ and handles, including after the originating entry leaves the active back stack.
 Saving/restoring a graph keeps its ViewModels and running jobs. Permanently removing its owner
 clears them through `ViewModel.onCleared`. Shared primary presentations use attachment leases:
 the incoming view takes ownership, old view-local jobs are cancelled, and stale disposal cannot
-detach the new view. Primary navigation-graph scopes add current-entry presentation gates to
-the existing effect/lifecycle gates. Registering a secondary graph store does not change a
-Fragment-owned or custom primary store's effect policy.
+detach the new view. A primary graph's effect collector follows the current destination within
+the Navigation controller that owns that graph, including any nested destinations below it.
+Covering an ancestor above that owner does not discard a completion while the view still meets
+its lifecycle and host gates. First binding and UI lifecycle activation retain full ancestor
+presentation checks; navigation handlers still validate their full UI presentation ownership.
+Effects remain non-replayed and gain no durability after view destruction. Registering a
+secondary graph store does not change a Fragment-owned or custom primary store's effect policy.
 
 The owner/factory/extras pairing follows [AndroidX graph delegates](https://github.com/androidx/androidx/blob/androidx-main/navigation/navigation-fragment/src/main/java/androidx/navigation/NavGraphViewModelLazy.kt).
 Opaque restoration follows [AndroidX's unconsumed-state preservation](https://github.com/androidx/androidx/blob/a4c23caec259e53f8cfdc40b79e95c6f33136bec/savedstate/savedstate/src/commonMain/kotlin/androidx/savedstate/internal/SavedStateRegistryImpl.kt).

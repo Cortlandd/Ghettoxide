@@ -26,6 +26,11 @@ sealed interface StoreScope {
 
 /** Actual Navigation ownership, captured while the graph entry is available. */
 class GraphStoreOwner internal constructor(val entry: NavBackStackEntry) {
+    internal var controller: NavController? = null
+        private set
+    internal constructor(entry: NavBackStackEntry, controller: NavController) : this(entry) {
+        this.controller = controller
+    }
     val owner: NavBackStackEntry = entry
     val arguments: Bundle? = entry.arguments
     val savedStateHandle: SavedStateHandle = entry.savedStateHandle
@@ -101,11 +106,13 @@ internal class StoreNavigationPresentation(
     val fragment: Fragment,
     val controller: NavController,
 ) {
-    fun isCurrent(minState: Lifecycle.State): Boolean {
+    fun ownsEntry(minState: Lifecycle.State): Boolean {
         val current = controller.currentBackStackEntry ?: return false
-        return fragment.isAdded && !fragment.isHidden && fragment.tag == current.id &&
+        return fragment.isAdded && fragment.tag == current.id &&
             current.lifecycle.currentState.isAtLeast(minState)
     }
+
+    fun isCurrent(minState: Lifecycle.State): Boolean = !fragment.isHidden && ownsEntry(minState)
 }
 
 internal fun Fragment.storeNavigationPresentations(): List<StoreNavigationPresentation> =
