@@ -57,7 +57,7 @@ abstract class ReducerFragment<S : Any, A : Any, E : Any, R : Reducer<S, A, E>> 
 
     /**
      * Reducer provided by the Fragment. This reference is re-aligned to the
-     * ViewModel-owned reducer instance in [onCreate] to survive config changes.
+     * ViewModel-owned reducer instance during store initialization to survive config changes.
      */
     abstract var reducer: R
 
@@ -77,6 +77,26 @@ abstract class ReducerFragment<S : Any, A : Any, E : Any, R : Reducer<S, A, E>> 
             initial = initialState,
             reducer = reducer
         )
+    }
+
+    /**
+     * Opt out when the primary store owner is unavailable during viewless Fragment creation.
+     * Deferred stores initialize in [onViewCreated]. Call [initializeStore] earlier if
+     * [onCreateView] needs the bound reducer or state.
+     */
+    protected open val initializeStoreOnCreate: Boolean = true
+
+    private var storeInitialized = false
+    /** Reports binding without accessing the primary store or its owner. */
+    protected val isStoreInitialized: Boolean get() = storeInitialized
+
+    /** Reuses the actual primary store and aligns the injected reducer with its retained owner. */
+    protected fun initializeStore() {
+        if (storeInitialized) return
+        val store = vm
+        @Suppress("UNCHECKED_CAST")
+        reducer = store.reducer as R
+        storeInitialized = true
     }
 
     /**
@@ -105,17 +125,12 @@ abstract class ReducerFragment<S : Any, A : Any, E : Any, R : Reducer<S, A, E>> 
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Force VM creation so its reducer is bound.
-        val store = vm
-
-        // Re-point the Fragment's reducer reference to the VM's reducer.
-        // From this point on, `reducer` === the bound instance.
-        @Suppress("UNCHECKED_CAST")
-        reducer = store.reducer as R
+        if (initializeStoreOnCreate) initializeStore()
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        initializeStore()
 
         // Provide view lifecycle for reducer's local collectors (e.g., DB flows tied to the view).
         reducer.attachView(viewLifecycleOwner)

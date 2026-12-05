@@ -27,6 +27,65 @@ class ReducerFragmentTest {
     @Before fun launch() { activity = Robolectric.buildActivity(ReducerTestActivity::class.java).setup() }
     @After fun close() { activity.pause().stop().destroy() }
 
+    @Test fun `deferred viewless creation avoids the unavailable store and initializes once when its view returns`() {
+        val fragment = DeferredReducerTestFragment().apply { storeAvailable = false }
+        val reducer = fragment.reducer
+        val manager = activity.get().supportFragmentManager
+        manager.beginTransaction().add(12345, fragment, "screen")
+            .setMaxLifecycle(fragment, Lifecycle.State.CREATED).commitNow()
+        settle()
+        assertThat(fragment.storeReads).isEqualTo(0)
+        assertThat(fragment.storeInitialized).isFalse()
+        assertThat(fragment.view).isNull()
+        assertThat(reducer.lifecycleActions).isEmpty()
+
+        fragment.storeAvailable = true
+        manager.beginTransaction().setMaxLifecycle(fragment, Lifecycle.State.RESUMED).commitNow()
+        settle()
+        assertThat(fragment.storeInitialized).isTrue()
+        assertThat(fragment.reducer).isSameInstanceAs(reducer)
+        assertThat(fragment.state.value).isEqualTo(1)
+        val reads = fragment.storeReads
+        fragment.initializeExplicitly()
+        fragment.initializeExplicitly()
+        assertThat(fragment.storeReads).isEqualTo(reads)
+        send(fragment, "first-view")
+        manager.beginTransaction().detach(fragment).commitNow()
+        assertThat(reducer.detachCount).isEqualTo(1)
+        manager.beginTransaction().attach(fragment).commitNow()
+        settle()
+        send(fragment, "second-view")
+        assertThat(fragment.reducer).isSameInstanceAs(reducer)
+        assertThat(fragment.state.value).isEqualTo(1)
+        assertThat(fragment.received).containsExactly("first-view", "second-view").inOrder()
+    }
+
+    @Test fun `deferred configuration recreation binds the retained reducer only when the new view is created`() {
+        val original = add(DeferredReducerTestFragment())
+        val reducer = original.reducer
+        assertThat(original.initializedDuringCreate).isFalse()
+        activity.recreate()
+        settle()
+        val restored = activity.get().supportFragmentManager.findFragmentByTag("screen") as DeferredReducerTestFragment
+        assertThat(restored.initializedDuringCreate).isFalse()
+        assertThat(restored.storeInitialized).isTrue()
+        assertThat(restored.reducer).isSameInstanceAs(reducer)
+        assertThat(restored.state.value).isEqualTo(1)
+        send(restored, "restored-view")
+        assertThat(restored.received).containsExactly("restored-view")
+        assertThat(original.received).isEmpty()
+    }
+
+    @Test fun `default viewless creation still initializes the store eagerly`() {
+        val fragment = ReducerTestFragment()
+        activity.get().supportFragmentManager.beginTransaction().add(12345, fragment, "screen")
+            .setMaxLifecycle(fragment, Lifecycle.State.CREATED).commitNow()
+        settle()
+        assertThat(fragment.view).isNull()
+        assertThat(fragment.state.value).isEqualTo(1)
+        assertThat(fragment.reducer.lifecycleActions).isEmpty()
+    }
+
     @Test fun `default effects remain active at STARTED and view recreation keeps the store`() {
         val fragment = add(ReducerTestFragment())
         val reducer = fragment.reducer
@@ -164,6 +223,27 @@ open class ReducerTestFragment : ReducerFragment<Int, String, String, FragmentTe
 
 class ResumedReducerTestFragment : ReducerTestFragment() {
     override val effectMinActiveState = Lifecycle.State.RESUMED
+}
+
+class DeferredReducerTestFragment : ReducerTestFragment() {
+    override val initializeStoreOnCreate = false
+    var storeAvailable = true
+    var storeReads = 0
+        private set
+    var initializedDuringCreate = false
+        private set
+    val storeInitialized get() = isStoreInitialized
+    override val vm: StoreViewModel<Int, String, String>
+        get() {
+            storeReads++
+            check(storeAvailable) { "The owning graph store is unavailable before presentation" }
+            return super.vm
+        }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        initializedDuringCreate = isStoreInitialized
+    }
+    fun initializeExplicitly() { initializeStore() }
 }
 
 class FragmentTestReducer : Reducer<Int, String, String>() {
