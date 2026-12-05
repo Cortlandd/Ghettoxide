@@ -219,6 +219,6 @@ dependencyResolutionManagement {
 
 ```kotlin
 dependencies {
-    implementation("com.github.Cortlandd:Ghettoxide:1.3.0")
+    implementation("com.github.Cortlandd:Ghettoxide:1.3.1")
 }
 ```

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1
+
+- Allow graph-scoped Fragment stores to defer initialization until their owner is available.
+- Preserve eager initialization by default and reuse the actual store across view recreation.
+- Cover deferred creation, retained reducers, and effect collection in Fragment regression tests.
+
 ## 1.2.0
 
 - Add optional start, resume, pause, and stop action hooks so apps control their refresh policy.
